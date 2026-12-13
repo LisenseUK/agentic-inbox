@@ -7,6 +7,7 @@ import { cors } from "hono/cors";
 import PostalMime from "postal-mime";
 import { z } from "zod";
 import { sendMailboxEmail } from "./email-sender";
+import { draftAttachments, persistDraft } from "./lib/draft-storage";
 import { storeAttachments, type StoredAttachment } from "./lib/attachments";
 import {
 	validateSender,
@@ -37,7 +38,8 @@ const DraftBody = z.object({
 	body: z.string(),
 	in_reply_to: z.string().optional(),
 	thread_id: z.string().optional(),
-	draft_id: z.string().optional(),
+	draft_id: z.string().uuid().optional(),
+	attachments: draftAttachments,
 });
 
 // -- Helpers --------------------------------------------------------
@@ -218,18 +220,19 @@ app.post("/api/v1/mailboxes/:mailboxId/emails", async (c: AppContext) => {
 
 app.post("/api/v1/mailboxes/:mailboxId/drafts", async (c: AppContext) => {
 	const mailboxId = c.req.param("mailboxId")!;
-	const { to, cc, bcc, subject, body, in_reply_to, thread_id, draft_id } = DraftBody.parse(await c.req.json());
-	const stub = c.var.mailboxStub;
-	if (draft_id) await stub.deleteEmail(draft_id); // not atomic — create-then-delete would be safer
-	const messageId = crypto.randomUUID();
+	const parsed = DraftBody.safeParse(await c.req.json());
+	if (!parsed.success) return c.json({ error: "Invalid draft or attachment" }, 400);
+	const { to, cc, bcc, subject, body, in_reply_to, thread_id, draft_id, attachments } = parsed.data;
+	const messageId = draft_id ?? crypto.randomUUID();
 	const now = new Date().toISOString();
-	await stub.createEmail(Folders.DRAFT, {
+	const saved = await persistDraft(c.env.BUCKET, c.var.mailboxStub, {
 		id: messageId, subject: subject || "", sender: mailboxId.toLowerCase(),
 		recipient: (to || "").toLowerCase(), cc: cc?.toLowerCase() || null, bcc: bcc?.toLowerCase() || null,
-		date: now, body, in_reply_to: in_reply_to || null, email_references: null,
-		thread_id: thread_id || in_reply_to || messageId,
-	}, []);
-	return c.json({ id: messageId, status: "draft", subject: subject || "", recipient: to || "", date: now }, 201);
+		date: now, body, in_reply_to, thread_id: thread_id || in_reply_to || (draft_id ? undefined : messageId),
+	}, attachments, !!draft_id);
+	if (!saved) return c.json({ error: "Draft not found" }, 404);
+	const stored = await c.var.mailboxStub.getEmail(messageId);
+	return c.json({ id: messageId, attachments: stored?.attachments ?? [], status: "draft", subject: subject || "", recipient: to || "", date: now }, 201);
 });
 
 app.get("/api/v1/mailboxes/:mailboxId/emails/:id", async (c: AppContext) => {

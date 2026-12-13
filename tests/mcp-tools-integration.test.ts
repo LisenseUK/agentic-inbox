@@ -99,5 +99,49 @@ test("MCP searches, attachments, folders, thread actions and forwarding use real
 		});
 		assert.equal(mismatchedSender.status, 400);
 		assert.equal((await call("forward_email", { emailId: "missing", to: "recipient@example.com" })).isError, true);
+		const sample = { filename: "sample.json", type: "application/json", content: Buffer.from('{"model":"Golf"}\n').toString("base64") };
+		const draft = await call("draft_reply", { originalEmailId: "email-1", subject: "Re: Invoice", to: "accounts@example.com",
+			bodyHtml: "<p>Hi</p>", attachments: [sample] });
+		const draftId = draft.data.draftId;
+		assert.ok(draftId, JSON.stringify(draft));
+		const readDraft = async () => (await call("get_email", { emailId: draftId })).data;
+		const initial = await readDraft();
+		assert.equal(initial.folder_id, "draft");
+		assert.equal(initial.thread_id, "thread-1");
+		assert.equal(initial.attachments.length, 1);
+		const attachmentId = initial.attachments[0].id;
+		const key = `attachments/${draftId}/${attachmentId}/sample.json`;
+		const download = await call("get_attachment", { emailId: draftId, attachmentId });
+		assert.equal(download.content![1].resource!.blob, sample.content);
+		assert.equal((await call("update_draft", { draftId, bodyHtml: "<p>Edited</p>" })).data.newDraftId, draftId);
+		assert.equal((await readDraft()).attachments[0].id, attachmentId);
+		const bad = await call("update_draft", { draftId, attachments: [{ ...sample, content: "???" }] });
+		assert.ok(bad.isError || bad.rpcError);
+		assert.equal((await readDraft()).body, "<p>Edited</p>");
+		assert.equal((await call("update_draft", { draftId: "email-1", attachments: [] })).isError, true);
+		const save = (data: object) => mf.dispatchFetch(`https://mail.lisense.uk/api/v1/mailboxes/${mailboxId}/drafts`, {
+			method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
+				draft_id: draftId, body: "Web edit", subject: "Updated", to: "accounts@example.com", ...data,
+			}),
+		});
+		assert.equal((await save({ attachments: [{ ...sample, content: "bad!" }] })).status, 400);
+		assert.equal((await save({})).status, 201);
+		assert.ok(await bucket.get(key));
+		assert.equal((await readDraft()).thread_id, "thread-1");
+		const replacement = await save({ attachments: [{ ...sample, filename: "new.json" }, { ...sample, filename: "new.json" }] });
+		assert.equal(replacement.status, 201);
+		assert.equal((await replacement.json() as any).attachments.length, 2);
+		assert.equal(await bucket.get(key), null);
+		const updated = await readDraft();
+		assert.notEqual(updated.attachments[0].id, updated.attachments[1].id);
+		assert.equal((await call("update_draft", { draftId, attachments: [] })).data.status, "draft_updated");
+		assert.deepEqual((await readDraft()).attachments, []);
+		assert.equal((await bucket.list({ prefix: `attachments/${draftId}/` })).objects.length, 0);
+		const created = await call("create_draft", { subject: "New", bodyHtml: "Hello", attachments: [sample] });
+		assert.ok(created.data.draftId);
+		assert.equal((await call("get_email", { emailId: created.data.draftId })).data.attachments.length, 1);
+		await call("delete_email", { emailId: created.data.draftId });
+		assert.equal((await bucket.list({ prefix: `attachments/${created.data.draftId}/` })).objects.length, 0);
+		assert.equal((await call("search_emails", { folder: "sent" })).data.totalCount, before + 1);
 	} finally { await mf.dispose(); }
 });

@@ -27,6 +27,7 @@ import {
 	buildThreadingHeaders,
 	getReplyToAddress,
 } from "./email-helpers";
+import { persistDraft, removeFiles, type DraftAttachments } from "./draft-storage";
 import { verifyDraft } from "./ai";
 import { sendMailboxEmail } from "../email-sender";
 import { Folders } from "../../shared/folders";
@@ -126,6 +127,7 @@ export async function toolDraftReply(
 		subject: string;
 		body: string;
 		isPlainText?: boolean;
+		attachments?: DraftAttachments;
 		runVerifyDraft?: boolean;
 	},
 ): Promise<
@@ -168,8 +170,7 @@ export async function toolDraftReply(
 		: "";
 	const bodyHtml = processedBody + quotedBlock;
 
-	await stub.createEmail(
-		Folders.DRAFT,
+	await persistDraft(env.BUCKET, stub,
 		{
 			id: draftId,
 			subject: params.subject,
@@ -181,7 +182,7 @@ export async function toolDraftReply(
 			email_references: null,
 			thread_id: threadId,
 		},
-		[],
+		params.attachments,
 	);
 
 	return {
@@ -207,6 +208,7 @@ export async function toolDraftEmail(
 		subject: string;
 		body: string;
 		isPlainText?: boolean;
+		attachments?: DraftAttachments;
 		runVerifyDraft?: boolean;
 		/** Optional in_reply_to for create_draft style */
 		in_reply_to?: string;
@@ -244,8 +246,7 @@ export async function toolDraftEmail(
 		resolvedThreadId = draftId;
 	}
 
-	await stub.createEmail(
-		Folders.DRAFT,
+	await persistDraft(env.BUCKET, stub,
 		{
 			id: draftId,
 			subject: params.subject,
@@ -257,7 +258,7 @@ export async function toolDraftEmail(
 			email_references: null,
 			thread_id: resolvedThreadId,
 		},
-		[],
+		params.attachments,
 	);
 
 	return {
@@ -282,6 +283,7 @@ export async function toolUpdateDraft(
 		draftId: string;
 		to?: string;
 		subject?: string;
+		attachments?: DraftAttachments;
 		bodyHtml?: string;
 	},
 ): Promise<
@@ -291,22 +293,19 @@ export async function toolUpdateDraft(
 	const stub = await getMailboxStub(env, mailboxId);
 
 	const oldDraft = (await stub.getEmail(params.draftId)) as EmailFull | null;
-	if (!oldDraft) {
+	if (oldDraft?.folder_id !== Folders.DRAFT) {
 		return { error: "Draft not found" };
 	}
 
-	// Verify the body BEFORE deleting the old draft to prevent data loss
-	const newDraftId = crypto.randomUUID();
+	const newDraftId = params.draftId;
 	const rawBody = params.bodyHtml ?? oldDraft.body ?? "";
-	const verifiedBody = await verifyDraft(env.AI, rawBody);
+	const verifiedBody = params.bodyHtml === undefined ? rawBody : await verifyDraft(env.AI, rawBody);
 
-	if (!verifiedBody) {
+	if (params.bodyHtml !== undefined && !verifiedBody) {
 		return { error: "Draft verification failed — keeping existing draft unchanged. Please try again." };
 	}
 
-	await stub.deleteEmail(params.draftId);
-	await stub.createEmail(
-		Folders.DRAFT,
+	const saved = await persistDraft(env.BUCKET, stub,
 		{
 			id: newDraftId,
 			subject: params.subject ?? oldDraft.subject,
@@ -318,8 +317,9 @@ export async function toolUpdateDraft(
 			email_references: oldDraft.email_references || null,
 			thread_id: oldDraft.thread_id || newDraftId,
 		},
-		[],
+		params.attachments, true,
 	);
+	if (!saved) return { error: "Draft not found" };
 
 	return {
 		status: "draft_updated",
@@ -373,7 +373,8 @@ export async function toolDiscardDraft(
 	if (email.folder_id !== Folders.DRAFT) {
 		return { error: "Cannot discard: email is not a draft" };
 	}
-	await stub.deleteEmail(draftId);
+	const files = await stub.deleteEmail(draftId);
+	if (files) await removeFiles(env.BUCKET, draftId, files);
 	return { status: "discarded", draftId };
 }
 
@@ -389,6 +390,7 @@ export async function toolDeleteEmail(
 	if (result === null) {
 		return { error: "Email not found", emailId };
 	}
+	await removeFiles(env.BUCKET, emailId, result);
 	return { status: "deleted", emailId };
 }
 

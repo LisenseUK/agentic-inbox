@@ -57,6 +57,14 @@ export interface Email {
 	has_draft?: boolean;
 }
 
+export interface OutgoingAttachment {
+	filename: string;
+	type: string;
+	content: string;
+	disposition: "attachment" | "inline";
+	contentId?: string;
+}
+
 export interface Attachment {
 	id: string;
 	filename: string;

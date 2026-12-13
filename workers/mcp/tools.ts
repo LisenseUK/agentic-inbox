@@ -21,6 +21,7 @@ import {
 import { Folders, FOLDER_TOOL_DESCRIPTION, MOVE_FOLDER_TOOL_DESCRIPTION } from "../../shared/folders";
 import { createMailbox, deleteMailbox, MailboxError } from "../lib/mailbox-management";
 import { toolSearchEmailPage, toolListFolders, toolCreateFolder, toolMarkThreadRead, toolStarEmail } from "../lib/mcp-actions";
+import { draftAttachments } from "../lib/draft-storage";
 import { readEmailAttachment, attachmentBase64 } from "../lib/attachments";
 import { toolForwardEmail } from "../lib/forward-email";
 import type { Env } from "../types";
@@ -256,6 +257,7 @@ export function registerEmailTools(register: RegisterEmailTool, env: Env) {
 		"draft_reply",
 		"Draft a reply to an email and save it to the Drafts folder. Does NOT send — saves a draft for review.",
 		{
+			attachments: draftAttachments,
 			mailboxId: z.string().describe("The mailbox email address"),
 			originalEmailId: z
 				.string()
@@ -266,10 +268,11 @@ export function registerEmailTools(register: RegisterEmailTool, env: Env) {
 				.string()
 				.describe("The HTML body of the reply"),
 		},
-		async ({ mailboxId, originalEmailId, to, subject, bodyHtml }) => {
+		async ({ mailboxId, attachments, originalEmailId, to, subject, bodyHtml }) => {
 			const denied = await verifyMailbox(mailboxId);
 			if (denied) return denied;
 			const result = await toolDraftReply(env, mailboxId, {
+				attachments,
 				originalEmailId,
 				to,
 				subject,
@@ -286,6 +289,7 @@ export function registerEmailTools(register: RegisterEmailTool, env: Env) {
 		"create_draft",
 		"Create a new draft email. Can be a new email or a reply draft.",
 		{
+			attachments: draftAttachments,
 			mailboxId: z.string().describe("The mailbox email address"),
 			to: z
 				.string()
@@ -302,10 +306,11 @@ export function registerEmailTools(register: RegisterEmailTool, env: Env) {
 				.optional()
 				.describe("Thread ID to attach this draft to (optional)"),
 		},
-		async ({ mailboxId, to, subject, bodyHtml, in_reply_to, thread_id }) => {
+		async ({ mailboxId, attachments, to, subject, bodyHtml, in_reply_to, thread_id }) => {
 			const denied = await verifyMailbox(mailboxId);
 			if (denied) return denied;
 			const result = await toolDraftEmail(env, mailboxId, {
+				attachments,
 				to: to || "",
 				subject,
 				body: bodyHtml,
@@ -332,6 +337,7 @@ export function registerEmailTools(register: RegisterEmailTool, env: Env) {
 		"update_draft",
 		"Update an existing draft email's content.",
 		{
+			attachments: draftAttachments,
 			mailboxId: z.string().describe("The mailbox email address"),
 			draftId: z.string().describe("The ID of the draft to update"),
 			to: z
@@ -341,10 +347,11 @@ export function registerEmailTools(register: RegisterEmailTool, env: Env) {
 			subject: z.string().optional().describe("Updated subject line"),
 			bodyHtml: z.string().optional().describe("Updated HTML body"),
 		},
-		async ({ mailboxId, draftId, to, subject, bodyHtml }) => {
+		async ({ mailboxId, attachments, draftId, to, subject, bodyHtml }) => {
 			const denied = await verifyMailbox(mailboxId);
 			if (denied) return denied;
 			const result = await toolUpdateDraft(env, mailboxId, {
+				attachments,
 				draftId,
 				to,
 				subject,
