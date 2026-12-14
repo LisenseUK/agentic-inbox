@@ -4,7 +4,7 @@
 
 import { type Context, Hono } from "hono";
 import { cors } from "hono/cors";
-import PostalMime from "postal-mime";
+import PostalMime, { type Address, type Email } from "postal-mime";
 import { z } from "zod";
 import { sendMailboxEmail } from "./email-sender";
 import { storeAttachments, type StoredAttachment } from "./lib/attachments";
@@ -21,6 +21,8 @@ import { Folders, folderSlug } from "../shared/folders";
 import type { Env } from "./types";
 import { requireMailbox, type MailboxContext } from "./lib/mailbox";
 import { resolveInboundMailbox } from "./lib/inbound-mailbox";
+import { classifyInbound, spamFilterMode, type SpamReport } from "./lib/spam";
+import type { MailboxDO } from "./durableObject";
 
 import { createMailbox, deleteMailbox, CreateMailboxSchema, MailboxSettingsSchema, MailboxError, isReplyDraftingEnabled, blockMailbox, unblockMailbox, listBlockedMailboxes } from "./lib/mailbox-management";
 import { isMailboxActive, isMailboxBlocked } from "./lib/mailbox-access";
@@ -361,8 +363,9 @@ async function receiveEmail(event: Pick<ForwardableEmailMessage, "to" | "raw" | 
 
 	// Route by the SMTP envelope, including CC/BCC deliveries. The visible To
 	// header can name another mailbox or list recipients on several domains.
-	const mailboxId = await resolveInboundMailbox(env, event.to);
-	if (!mailboxId) return;
+	const inbound = await resolveInboundMailbox(env, event.to);
+	if (!inbound) return;
+	const { mailboxId } = inbound;
 
 	const messageId = crypto.randomUUID();
 
@@ -394,7 +397,13 @@ async function receiveEmail(event: Pick<ForwardableEmailMessage, "to" | "raw" | 
 
 	if (await isMailboxBlocked(env.BUCKET, mailboxId)) return;
 	const receivedAt = new Date().toISOString();
-	await stub.createEmail(Folders.INBOX, {
+	const spam = await checkSpam(env, stub, parsedEmail, event.to, inbound.newAddress, [inReplyTo, ...emailReferences]);
+	const isSpam = spam?.deliverTo === "spam";
+	if (spam) {
+		console.log(JSON.stringify({ spamFilter: { mailboxId, emailId: messageId, senderDomain: (parsedEmail.from?.address || "").split("@")[1] ?? null,
+			mode: spam.mode, verdict: spam.verdict, deliverTo: spam.deliverTo, score: spam.score, ruleScore: spam.ruleScore, rules: spam.hits.map((hit) => hit.rule), ai: spam.ai } }));
+	}
+	await stub.createEmail(isSpam ? Folders.SPAM : Folders.INBOX, {
 		id: messageId, subject: parsedEmail.subject || "",
 		sender: (parsedEmail.from?.address || "").toLowerCase(), recipient: allRecipients.join(", "),
 		cc: ccRecipients.join(", ") || null, bcc: bccRecipients.join(", ") || null,
@@ -402,7 +411,8 @@ async function receiveEmail(event: Pick<ForwardableEmailMessage, "to" | "raw" | 
 		body: parsedEmail.html || parsedEmail.text || "",
 		in_reply_to: inReplyTo, email_references: emailReferences.length > 0 ? JSON.stringify(emailReferences) : null,
 		thread_id: threadId, message_id: originalMessageId, raw_headers: JSON.stringify(parsedEmail.headers),
-	}, attachmentData, {
+		spam_score: spam?.score ?? null, spam_verdict: spam?.verdict ?? null, spam_report: spam ? JSON.stringify(spam) : null,
+	}, attachmentData, isSpam ? undefined : {
 		eventId: `evt_email_${messageId}`, name: "email.received", timestamp: receivedAt, cursor: null,
 		data: {
 			mailboxId, emailId: messageId, threadId: threadId.slice(0, 1024),
@@ -412,6 +422,9 @@ async function receiveEmail(event: Pick<ForwardableEmailMessage, "to" | "raw" | 
 			url: new URL(`/mailbox/${encodeURIComponent(mailboxId)}/emails/inbox`, env.MCP_PUBLIC_ORIGIN).href,
 		},
 	});
+
+	// Spam gets no MCP event, auto-draft or notification.
+	if (isSpam) return;
 
 	if (await isReplyDraftingEnabled(env, mailboxId)) {
 		const agentStub = env.EMAIL_AGENT.get(env.EMAIL_AGENT.idFromName(mailboxId));
@@ -465,6 +478,41 @@ async function receiveEmail(event: Pick<ForwardableEmailMessage, "to" | "raw" | 
 				if (!res.ok) console.error(`Discord webhook failed: ${res.status} ${await res.text()}`);
 			}).catch((e) => console.error("Discord webhook error:", (e as Error).message)),
 		);
+	}
+}
+
+/** Score inbound mail. Never throws: a broken filter must not lose mail. */
+async function checkSpam(
+	env: Env,
+	stub: DurableObjectStub<MailboxDO>,
+	parsedEmail: Email,
+	envelopeTo: string,
+	newAddress: boolean,
+	replyMessageIds: (string | null)[],
+): Promise<SpamReport | null> {
+	if (spamFilterMode(env) === "off") return null;
+	try {
+		const now = new Date();
+		const sender = (parsedEmail.from?.address || "").toLowerCase();
+		const addresses = (list?: Address[]) => (list || []).flatMap((item) => item.group ? item.group.map((member) => member.address) : [item.address])
+			.filter((address): address is string => !!address).map((address) => address.toLowerCase());
+		const context = await stub.getSpamContext(sender, replyMessageIds.filter((id): id is string => !!id), new Date(now.getTime() - 3_600_000).toISOString());
+		return await classifyInbound(env, {
+			from: parsedEmail.from?.address ? { address: sender, name: parsedEmail.from.name || "" } : null,
+			replyTo: addresses(parsedEmail.replyTo),
+			to: addresses(parsedEmail.to),
+			subject: parsedEmail.subject || "",
+			html: parsedEmail.html || "",
+			text: parsedEmail.text || "",
+			headers: parsedEmail.headers.map((header) => ({ key: header.key, value: header.value })),
+			date: parsedEmail.date ?? null,
+			messageId: parsedEmail.messageId ?? null,
+			attachments: (parsedEmail.attachments || []).map((attachment) => ({ filename: attachment.filename || "", mimeType: attachment.mimeType })),
+			envelopeTo: envelopeTo.toLowerCase(),
+		}, { ...context, newAddress, now });
+	} catch (error) {
+		console.error("Spam filter failed, delivering normally:", (error as Error).message);
+		return null;
 	}
 }
 

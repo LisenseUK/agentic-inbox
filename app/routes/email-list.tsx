@@ -16,6 +16,7 @@ import {
 	StarIcon,
 	TrashIcon,
 	TrayIcon,
+	WarningOctagonIcon,
 } from "@phosphor-icons/react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -72,6 +73,12 @@ const FOLDER_EMPTY_STATES: Record<
 		title: "Archive is empty",
 		description:
 			"Move emails here to keep your inbox clean without deleting them.",
+	},
+	[Folders.SPAM]: {
+		icon: <WarningOctagonIcon size={48} weight="thin" className="text-kumo-subtle" />,
+		title: "No spam",
+		description:
+			"Mail the spam filter catches lands here. Move a message out to allow its sender.",
 	},
 	[Folders.TRASH]: {
 		icon: <TrashIcon size={48} weight="thin" className="text-kumo-subtle" />,

@@ -168,4 +168,20 @@ export const mailboxMigrations: Migration[] = [
             CREATE INDEX IF NOT EXISTS idx_emails_folder_date ON emails(folder_id, date DESC);
         `,
 	},
+	{
+		name: "9_add_spam_filter",
+		sql: txn(`
+            ALTER TABLE emails ADD COLUMN spam_score REAL;
+            ALTER TABLE emails ADD COLUMN spam_verdict TEXT;
+            ALTER TABLE emails ADD COLUMN spam_report TEXT;
+
+            CREATE TABLE IF NOT EXISTS sender_rules (
+                address TEXT PRIMARY KEY,
+                verdict TEXT NOT NULL CHECK (verdict IN ('allow', 'block')),
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_emails_sender_date ON emails(sender, date);
+        `),
+	},
 ];

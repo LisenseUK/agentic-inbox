@@ -11,6 +11,7 @@ import EmailPanelDialogs from "~/components/email-panel/EmailPanelDialogs";
 import EmailPanelHeader from "~/components/email-panel/EmailPanelHeader";
 import EmailPanelToolbar from "~/components/email-panel/EmailPanelToolbar";
 import SingleMessageView from "~/components/email-panel/SingleMessageView";
+import SpamNotice from "~/components/email-panel/SpamNotice";
 import ThreadMessage from "~/components/email-panel/ThreadMessage";
 import { formatThreadForClipboard } from "~/lib/thread-text";
 import { splitEmailList, toEmailListValue } from "~/lib/utils";
@@ -92,6 +93,11 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 
 	const toggleStar = () => { if (mailboxId) updateEmail.mutate({ mailboxId, id: email.id, data: { starred: !email.starred } }); };
 	const handleMove = (folderId: string) => { if (mailboxId) { moveEmailMut.mutate({ mailboxId, id: email.id, folderId }); closePanel(); } };
+	const isSpam = (folder || email.folder_id) === Folders.SPAM;
+	const handleToggleSpam = () => {
+		handleMove(isSpam ? Folders.INBOX : Folders.SPAM);
+		toastManager.add({ title: isSpam ? `Moved to Inbox. Mail from ${email.sender} will be allowed.` : `Moved to Spam. Future mail from ${email.sender} will go to Spam.` });
+	};
 	const handleDelete = async () => { if (mailboxId) { if (!await confirm({ title: "Delete email?", description: "Are you sure you want to delete this email?", action: "Delete" })) return; deleteEmailMut.mutate({ mailboxId, id: email.id }); closePanel(); } };
 
 	const handleEditDraft = (draftMsg?: Email) => {
@@ -158,6 +164,7 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 				email={email}
 				mailboxId={mailboxId}
 				isDraftFolder={isDraftFolder}
+				isSpam={isSpam}
 				isSending={isSending}
 				moveToFolders={moveToFolders}
 				onBack={closePanel}
@@ -184,6 +191,7 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 					}
 				}}
 				onMove={handleMove}
+				onToggleSpam={handleToggleSpam}
 				onCopyThread={handleCopyThread}
 				onViewSource={() => setSourceViewEmail(email)}
 				onDelete={handleDelete}
@@ -194,6 +202,8 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 				messageCount={allMessages.length}
 				showThreadCount={hasThread}
 			/>
+
+			<SpamNotice email={email} inSpamFolder={isSpam} onNotSpam={handleToggleSpam} />
 
 			<div className="flex-1 overflow-y-auto">
 				{hasThread ? (

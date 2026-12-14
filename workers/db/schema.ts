@@ -2,7 +2,7 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
-import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer, real } from "drizzle-orm/sqlite-core";
 
 export const folders = sqliteTable("folders", {
 	id: text("id").primaryKey(),
@@ -29,6 +29,16 @@ export const emails = sqliteTable("emails", {
 	thread_id: text("thread_id"),
 	message_id: text("message_id"),
 	raw_headers: text("raw_headers"),
+	spam_score: real("spam_score"),
+	spam_verdict: text("spam_verdict"),
+	spam_report: text("spam_report"),
+});
+
+/** Per-sender spam decisions learned from moving mail in or out of Spam. */
+export const senderRules = sqliteTable("sender_rules", {
+	address: text("address").primaryKey(),
+	verdict: text("verdict").notNull(),
+	updated_at: text("updated_at").notNull(),
 });
 
 export const attachments = sqliteTable("attachments", {

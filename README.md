@@ -86,6 +86,20 @@ Existing messages, attachments, and settings are retained. Unblocking restores a
 
 Run `npm run test:blocked-inboxes` to check blocking, notification suppression, and restoration locally without sending real mail.
 
+### Spam filter
+
+Incoming mail is scored before it is stored. Heuristic rules in `workers/lib/spam/rules.ts` add up small weights: Cloudflare's SPF/DKIM/DMARC verdict (only the first `Authentication-Results` header, from `mx.cloudflare.net`, is trusted), brand impersonation in the sender name, Reply-To pointing elsewhere, links whose text shows a different domain or that go to raw IPs, risky or double-extension attachments, look-alike alphabets, scam phrases, catch-all deliveries and sender bursts. Mail you have sent to, or replies to your own messages, count strongly against spam. A score of 5 or more is spam.
+
+Mail from strangers that the rules cannot settle is also classified by Workers AI. `SPAM_AI_DAILY_LIMIT` (default 300) caps those calls per UTC day so a flood cannot run past the free Workers AI allowance; after that, mail is scored by the rules alone until the next day. AI errors also fall back to rules, and a failure anywhere in the filter delivers the mail normally.
+
+`SPAM_FILTER_MODE` in `wrangler.jsonc` controls what happens:
+
+- `shadow` (default): score and record every message but deliver as normal. Flagged messages show a "would have sent this to Spam" notice with the reasons, and each verdict is logged as a `spamFilter` line in Workers logs.
+- `enforce`: spam goes to the Spam folder with no MCP `email.received` event, automatic draft or Discord notification.
+- `off`: no scoring.
+
+Moving a message into Spam (or **Report spam**) blocks its sender for that mailbox; moving it out (or **Not spam**) allows them. Those decisions apply in every mode. Run `npm run test:spam` to check the rules and delivery locally.
+
 ### Deploy
 
 ```bash

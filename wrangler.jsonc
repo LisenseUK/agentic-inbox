@@ -17,7 +17,11 @@
 		"DOMAINS": "lisense.uk,snailbox.live",
 		"MCP_PUBLIC_ORIGIN": "https://mail.lisense.uk",
 		"MCP_EVENTS_CALLBACK_HOSTS": "chatgpt.com,chat.openai.com",
-		"EMAIL_ADDRESSES": []
+		"EMAIL_ADDRESSES": [],
+		// Spam filter: "off", "shadow" (score and record, deliver as normal) or "enforce" (route spam to the Spam folder).
+		"SPAM_FILTER_MODE": "shadow",
+		// Workers AI classifications per UTC day before falling back to rules only.
+		"SPAM_AI_DAILY_LIMIT": "300"
 	},
 	"send_email": [
 		{

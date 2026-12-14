@@ -90,6 +90,9 @@ interface EmailData {
 	thread_id?: string | null;
 	message_id?: string | null;
 	raw_headers?: string | null;
+	spam_score?: number | null;
+	spam_verdict?: string | null;
+	spam_report?: string | null;
 }
 
 interface AttachmentData {
@@ -677,13 +680,72 @@ export class MailboxDO extends DurableObject<Env> {
 
 		if (!folder) return false;
 
-		this.db
-			.update(schema.emails)
-			.set({ folder_id: folderId })
+		const current = this.db
+			.select({ folder_id: schema.emails.folder_id, sender: schema.emails.sender })
+			.from(schema.emails)
 			.where(eq(schema.emails.id, id))
-			.run();
+			.get();
+
+		this.ctx.storage.transactionSync(() => {
+			this.db
+				.update(schema.emails)
+				.set({ folder_id: folderId })
+				.where(eq(schema.emails.id, id))
+				.run();
+			if (current) this.#learnFromMove(id, current.folder_id, folderId, current.sender);
+		});
 
 		return true;
+	}
+
+	// ── Spam filter (raw SQL) ──────────────────────────────────────
+
+	/**
+	 * Moving received mail into Spam blocks its sender; moving it out of
+	 * Spam (anywhere but Trash) allows them. Sent mail and drafts never teach.
+	 */
+	#learnFromMove(id: string, from: string, to: string, sender: string | null) {
+		const address = (sender || "").toLowerCase().trim();
+		if (!address || from === to || from === Folders.SENT || from === Folders.DRAFT) return;
+		let verdict: "allow" | "block" | null = null;
+		if (to === Folders.SPAM) verdict = "block";
+		else if (from === Folders.SPAM && to !== Folders.TRASH) verdict = "allow";
+		if (!verdict) return;
+		this.ctx.storage.sql.exec(
+			`INSERT INTO sender_rules (address, verdict, updated_at) VALUES (?1, ?2, ?3)
+			 ON CONFLICT(address) DO UPDATE SET verdict = excluded.verdict, updated_at = excluded.updated_at`,
+			address, verdict, new Date().toISOString(),
+		);
+		this.ctx.storage.sql.exec(`UPDATE emails SET spam_verdict = ?1 WHERE id = ?2`, verdict === "block" ? "spam" : "ham", id);
+	}
+
+	/** Facts about a sender that the spam rules need. */
+	async getSpamContext(sender: string, replyMessageIds: string[], since: string) {
+		const address = sender.toLowerCase().trim();
+		const empty = { senderVerdict: null, knownContact: false, repliesToOurMessage: false, recentFromSender: 0 };
+		if (!address) return empty;
+		const sqlStore = this.ctx.storage.sql;
+		const rule = sqlStore.exec<{ verdict: string }>(`SELECT verdict FROM sender_rules WHERE address = ?1`, address).toArray()[0];
+		const knownContact = sqlStore.exec(
+			`SELECT 1 FROM emails WHERE folder_id = ?1
+			   AND (instr(lower(recipient), ?2) > 0 OR instr(lower(coalesce(cc, '')), ?2) > 0 OR instr(lower(coalesce(bcc, '')), ?2) > 0)
+			 LIMIT 1`,
+			Folders.SENT, address,
+		).toArray().length > 0;
+		const ids = replyMessageIds.filter(Boolean).slice(0, 50);
+		const repliesToOurMessage = ids.length > 0 && sqlStore.exec(
+			`SELECT 1 FROM emails WHERE folder_id = ?1 AND message_id IN (${ids.map((_, index) => `?${index + 2}`).join(",")}) LIMIT 1`,
+			Folders.SENT, ...ids,
+		).toArray().length > 0;
+		const recentFromSender = sqlStore.exec<{ count: number }>(
+			`SELECT COUNT(*) AS count FROM emails WHERE sender = ?1 AND date >= ?2`, address, since,
+		).one().count;
+		return {
+			senderVerdict: rule?.verdict === "allow" || rule?.verdict === "block" ? rule.verdict as "allow" | "block" : null,
+			knownContact,
+			repliesToOurMessage,
+			recentFromSender,
+		};
 	}
 
 	// ── Search (raw SQL — dynamic condition builder) ───────────────
@@ -904,6 +966,9 @@ export class MailboxDO extends DurableObject<Env> {
 					thread_id: email.thread_id ?? null,
 					message_id: email.message_id ?? null,
 					raw_headers: email.raw_headers ?? null,
+					spam_score: email.spam_score ?? null,
+					spam_verdict: email.spam_verdict ?? null,
+					spam_report: email.spam_report ?? null,
 				})
 				.run();
 

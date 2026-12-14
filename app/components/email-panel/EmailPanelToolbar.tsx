@@ -17,7 +17,9 @@ import {
 	PaperPlaneTiltIcon,
 	PencilSimpleIcon,
 	StarIcon,
+	ShieldCheckIcon,
 	TrashIcon,
+	WarningOctagonIcon,
 	XIcon,
 } from "@phosphor-icons/react";
 import type { Folder, Email } from "~/types";
@@ -26,6 +28,7 @@ interface EmailPanelToolbarProps {
 	email: Email;
 	mailboxId?: string;
 	isDraftFolder: boolean;
+	isSpam: boolean;
 	isSending: boolean;
 	moveToFolders: Folder[];
 	lastReceivedMessage?: Email;
@@ -38,6 +41,7 @@ interface EmailPanelToolbarProps {
 	onToggleStar: () => void;
 	onToggleRead: () => void;
 	onMove: (folderId: string) => void;
+	onToggleSpam: () => void;
 	onCopyThread: () => void;
 	onViewSource: () => void;
 	onDelete: () => void;
@@ -47,6 +51,7 @@ export default function EmailPanelToolbar({
 	email,
 	mailboxId,
 	isDraftFolder,
+	isSpam,
 	isSending,
 	moveToFolders,
 	onBack,
@@ -58,6 +63,7 @@ export default function EmailPanelToolbar({
 	onToggleStar,
 	onToggleRead,
 	onMove,
+	onToggleSpam,
 	onCopyThread,
 	onViewSource,
 	onDelete,
@@ -160,6 +166,19 @@ export default function EmailPanelToolbar({
 			</Tooltip>
 
 			<MoveToFolderMenu folders={moveToFolders} onMove={onMove} />
+
+			{!isDraftFolder && (
+				<Tooltip content={isSpam ? "Not spam" : "Report spam"} side="bottom" asChild>
+					<Button
+						variant="ghost"
+						shape="square"
+						size="sm"
+						icon={isSpam ? <ShieldCheckIcon size={18} /> : <WarningOctagonIcon size={18} />}
+						onClick={onToggleSpam}
+						aria-label={isSpam ? "Not spam" : "Report spam"}
+					/>
+				</Tooltip>
+			)}
 
 			<div className="ml-auto flex items-center gap-0.5">
 				<Tooltip content="Copy thread" side="bottom" asChild>
