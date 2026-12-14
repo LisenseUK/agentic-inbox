@@ -166,6 +166,8 @@ Automatic reply drafting defaults to enabled. Turn it off per inbox in Settings 
 ### Additional MCP email tools
 
 - `search_emails` accepts optional `query`, `folder`, `from`, `to`, `subject`, `date_start`, `date_end`, `is_read`, `is_starred`, `has_attachment`, `page`, and `limit`. Dates are ISO 8601 timestamps. Results now contain `emails`, `totalCount`, `page`, and `limit` rather than a bare array. Page size defaults to 25 and is capped at 100.
+- `create_draft`, `draft_reply` and `update_draft` accept an optional `attachments` array. Each file uses `{"filename":"sample.json","type":"application/json","content":"e30=","disposition":"attachment"}`. Encode raw file bytes as base64 without a data URL prefix. Disposition defaults to `attachment`. Inline files may specify `contentId`.
+- Draft edits keep the same ID. Omit `attachments` to preserve files, provide the full replacement list to change them, or use `[]` to remove all files. The HTTP draft endpoint follows the same rules. Verify the saved files with `get_email`. Saving never sends mail.
 - `get_attachment` takes `mailboxId`, `emailId`, and `attachmentId` from `get_email`. It returns file metadata and an embedded MCP resource with base64 file content. Files above 5 MiB must be downloaded through the app.
 - `list_folders` returns folder IDs, names, and unread counts. `create_folder` takes a display `name` and returns an ID usable with `move_email`.
 - `mark_thread_read` takes `threadId` and marks every message in the conversation read. `star_email` takes `emailId` and a `starred` boolean.

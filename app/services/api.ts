@@ -2,7 +2,7 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
-import type { Email, Folder, Mailbox, BlockedMailbox } from "~/types";
+import type { Attachment, OutgoingAttachment, Email, Folder, Mailbox, BlockedMailbox } from "~/types";
 
 const REQUEST_TIMEOUT_MS = 30_000;
 
@@ -21,6 +21,7 @@ export class ApiError extends Error {
 async function request<T>(
 	url: string,
 	options: RequestInit = {},
+	responseType?: "blob",
 ): Promise<T> {
 	const controller = new AbortController();
 	const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
@@ -48,7 +49,7 @@ async function request<T>(
 		if (res.status === 204) return undefined as T;
 
 		const contentType = res.headers.get("content-type") ?? "";
-		if (contentType.includes("application/json")) {
+		if (responseType !== "blob" && contentType.includes("application/json")) {
 			return res.json() as Promise<T>;
 		}
 		return res.blob() as unknown as T;
@@ -57,13 +58,12 @@ async function request<T>(
 	}
 }
 
-function get<T>(url: string, opts?: { params?: Record<string, string>; responseType?: string; signal?: AbortSignal }) {
+function get<T>(url: string, opts?: { params?: Record<string, string>; responseType?: "blob"; signal?: AbortSignal }) {
 	const query = opts?.params ? `?${new URLSearchParams(opts.params)}` : "";
 	return request<T>(`${url}${query}`, {
 		method: "GET",
 		signal: opts?.signal,
-		...(opts?.responseType === "blob" ? { headers: { Accept: "*/*" } } : {}),
-	});
+	}, opts?.responseType);
 }
 
 function post<T>(url: string, body?: unknown, opts?: { signal?: AbortSignal }) {
@@ -143,8 +143,9 @@ const api = {
 			in_reply_to?: string;
 			thread_id?: string;
 			draft_id?: string;
+			attachments?: OutgoingAttachment[];
 		},
-	) => post<{ draft_id: string }>(`/api/v1/mailboxes/${mailboxId}/drafts`, draft),
+	) => post<{ id: string; attachments: Attachment[] }>(`/api/v1/mailboxes/${mailboxId}/drafts`, draft),
 	replyToEmail: (mailboxId: string, emailId: string, email: unknown) =>
 		post<void>(`/api/v1/mailboxes/${mailboxId}/emails/${emailId}/reply`, email),
 	forwardEmail: (mailboxId: string, emailId: string, email: unknown) =>

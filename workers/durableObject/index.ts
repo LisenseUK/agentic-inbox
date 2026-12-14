@@ -574,6 +574,24 @@ export class MailboxDO extends DurableObject<Env> {
 		return { threadId, markedRead: true };
 	}
 
+	async updateDraft(email: EmailData, files?: AttachmentData[]) {
+		if (await isMailboxBlocked(this.env.BUCKET, email.sender)) throw new MailboxError("Mailbox not found", 404);
+		return this.ctx.storage.transactionSync(() => {
+			const current = this.db.select().from(schema.emails).where(eq(schema.emails.id, email.id)).get();
+			if (current?.folder_id !== Folders.DRAFT) return null;
+			this.db.update(schema.emails).set({
+				subject: email.subject, recipient: email.recipient, cc: email.cc, bcc: email.bcc,
+				date: email.date, body: email.body, in_reply_to: email.in_reply_to,
+				thread_id: email.thread_id, email_references: email.email_references,
+			}).where(eq(schema.emails.id, email.id)).run();
+			if (files === undefined) return [];
+			const previous = this.db.delete(schema.attachments).where(eq(schema.attachments.email_id, email.id))
+				.returning({ id: schema.attachments.id, filename: schema.attachments.filename }).all();
+			if (files.length) this.db.insert(schema.attachments).values(files).run();
+			return previous;
+		});
+	}
+
 	async deleteEmail(id: string) {
 		const email = this.db
 			.select({ id: schema.emails.id })

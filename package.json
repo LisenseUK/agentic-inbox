@@ -107,7 +107,7 @@
 		"@types/react-test-renderer": "^19.3.1",
 		"esbuild": "^0.27.3",
 		"miniflare": "^4.20260312.1",
-		"react-test-renderer": "^19.1.0",
+		"react-test-renderer": "19.2.7",
 		"tailwindcss": "^4.1.4",
 		"tsx": "^4.23.15",
 		"typescript": "^5.8.3",

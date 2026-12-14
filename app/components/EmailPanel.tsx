@@ -15,6 +15,7 @@ import SpamNotice from "~/components/email-panel/SpamNotice";
 import ThreadMessage from "~/components/email-panel/ThreadMessage";
 import { formatThreadForClipboard } from "~/lib/thread-text";
 import { splitEmailList, toEmailListValue } from "~/lib/utils";
+import { encodeFiles } from "~/lib/compose-files";
 import api from "~/services/api";
 import { useDeleteEmail, useEmail, useMoveEmail, useReplyToEmail, useSendEmail, useThreadReplies, useUpdateEmail } from "~/queries/emails";
 import { useFolders } from "~/queries/folders";
@@ -120,7 +121,8 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 		if (!mailboxId || !currentMailbox) return;
 		setIsSending(true);
 		try {
-			if (!target.recipient || !target.subject) { try { const fresh = await api.getEmail(mailboxId, target.id) as Email; if (fresh) target = fresh; } catch {} }
+			target = await api.getEmail(mailboxId, target.id);
+			if (target.folder_id !== Folders.DRAFT) throw new Error("Draft no longer available");
 			if (!target.recipient) { toastManager.add({ title: "Cannot send: no recipient set on this draft.", variant: "error" }); return; }
 			const toRecipients = splitEmailList(target.recipient);
 			if (toRecipients.length === 0) { toastManager.add({ title: "Cannot send: no valid recipient set on this draft.", variant: "error" }); return; }
@@ -133,6 +135,7 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 				bcc: toEmailListValue(splitEmailList(target.bcc)),
 				from,
 				subject: target.subject || "(no subject)",
+				attachments: await encodeFiles(mailboxId, target.id, target.attachments ?? []),
 				html: target.body || "",
 				text: target.body ? target.body.replace(/<[^>]*>/g, "").trim() : "",
 			};
